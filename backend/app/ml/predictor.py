@@ -18,6 +18,7 @@ class CricketPredictor:
     def __init__(self, model_dir: str | Path | None = None):
         self.model_dir = Path(model_dir or settings.MODEL_PATH)
         self.loaded = False
+        self.load_errors: dict[str, str] = {}
         self.artifacts: dict[str, Any] = {}
         self._load()
 
@@ -25,32 +26,72 @@ class CricketPredictor:
         path = self.model_dir / name
         if not path.exists():
             return None
-        with open(path, "rb") as f:
-            return pickle.load(f)
+        try:
+            with open(path, "rb") as f:
+                return pickle.load(f)
+        except Exception as exc:
+            self.load_errors[name] = str(exc)
+            return None
+
+    def _fallback_teams_and_venues(self) -> tuple[list[str], list[str]]:
+        db_path = Path(settings.ANALYTICS_DB_PATH)
+        if not db_path.exists():
+            return [], []
+        import sqlite3
+        conn = sqlite3.connect(str(db_path))
+        try:
+            teams = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT DISTINCT team1 FROM historical_matches WHERE dataset_group='IPL' "
+                    "UNION SELECT DISTINCT team2 FROM historical_matches WHERE dataset_group='IPL' "
+                    "ORDER BY 1"
+                ).fetchall()
+            ]
+            venues = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT venue, COUNT(*) as c FROM historical_matches WHERE dataset_group='IPL' "
+                    "GROUP BY venue ORDER BY c DESC LIMIT 40"
+                ).fetchall()
+            ]
+            return teams, venues
+        finally:
+            conn.close()
 
     def _load(self) -> None:
-        try:
-            self.artifacts["prematch_model"] = self._load_pkl("prematch_model.pkl")
-            self.artifacts["prematch_features"] = self._load_pkl("prematch_features.pkl")
-            self.artifacts["inplay_model"] = self._load_pkl("inplay_model.pkl")
-            self.artifacts["inplay_features"] = self._load_pkl("inplay_features.pkl")
-            self.artifacts["teams"] = self._load_pkl("teams_list.pkl") or []
-            self.artifacts["venues"] = self._load_pkl("venues_list.pkl") or []
-            self.artifacts["history"] = self._load_pkl("match_history.pkl")
-            self.artifacts["batting_stats"] = self._load_pkl("batting_stats.pkl")
-            self.artifacts["home_venues"] = self._load_pkl("home_venues.pkl") or {}
-            self.artifacts["elo"] = self._load_pkl("elo_ratings.pkl") or {}
-            self.artifacts["latest_bat"] = self._load_pkl("latest_bat_stats.pkl")
-            self.artifacts["latest_bowl"] = self._load_pkl("latest_bowl_stats.pkl")
-            self.artifacts["squad_bat"] = self._load_pkl("team_squad_bat.pkl") or {}
-            self.artifacts["squad_bowl"] = self._load_pkl("team_squad_bowl.pkl") or {}
-            bp_path = self.model_dir / "best_params.json"
-            if bp_path.exists():
+        self.artifacts["prematch_model"] = self._load_pkl("prematch_model.pkl")
+        self.artifacts["prematch_features"] = self._load_pkl("prematch_features.pkl")
+        self.artifacts["inplay_model"] = self._load_pkl("inplay_model.pkl")
+        self.artifacts["inplay_features"] = self._load_pkl("inplay_features.pkl")
+        self.artifacts["teams"] = self._load_pkl("teams_list.pkl") or []
+        self.artifacts["venues"] = self._load_pkl("venues_list.pkl") or []
+        self.artifacts["history"] = self._load_pkl("match_history.pkl")
+        self.artifacts["batting_stats"] = self._load_pkl("batting_stats.pkl")
+        self.artifacts["home_venues"] = self._load_pkl("home_venues.pkl") or {}
+        self.artifacts["elo"] = self._load_pkl("elo_ratings.pkl") or {}
+        self.artifacts["latest_bat"] = self._load_pkl("latest_bat_stats.pkl")
+        self.artifacts["latest_bowl"] = self._load_pkl("latest_bowl_stats.pkl")
+        self.artifacts["squad_bat"] = self._load_pkl("team_squad_bat.pkl") or {}
+        self.artifacts["squad_bowl"] = self._load_pkl("team_squad_bowl.pkl") or {}
+
+        # Always guarantee populated IPL teams & venues from the indexed analytics DB
+        if not self.artifacts["teams"] or not self.artifacts["venues"]:
+            fb_teams, fb_venues = self._fallback_teams_and_venues()
+            if not self.artifacts["teams"]:
+                self.artifacts["teams"] = fb_teams
+            if not self.artifacts["venues"]:
+                self.artifacts["venues"] = fb_venues
+
+        bp_path = self.model_dir / "best_params.json"
+        if bp_path.exists():
+            try:
                 with open(bp_path, "r", encoding="utf-8") as f:
                     self.artifacts["best_params"] = json.load(f)
-            self.loaded = self.artifacts.get("prematch_model") is not None
-        except Exception:
-            self.loaded = False
+            except Exception as exc:
+                self.load_errors["best_params.json"] = str(exc)
+
+        self.loaded = self.artifacts.get("prematch_model") is not None
 
     def get_model_info(self) -> dict[str, Any]:
         return {
@@ -61,6 +102,7 @@ class CricketPredictor:
             "prematch_features": self.artifacts.get("prematch_features") or [],
             "inplay_features": self.artifacts.get("inplay_features") or [],
             "best_params": self.artifacts.get("best_params"),
+            "load_errors": self.load_errors,
             "top_elo": sorted(
                 [{"team": k, "elo": round(float(v), 1)} for k, v in (self.artifacts.get("elo") or {}).items()],
                 key=lambda x: x["elo"],
@@ -71,22 +113,85 @@ class CricketPredictor:
     def get_team_squad(self, team: str) -> list[str]:
         bat = list(self.artifacts.get("squad_bat", {}).get(team, []))
         bowl = list(self.artifacts.get("squad_bowl", {}).get(team, []))
-        return sorted(set(bat + bowl))
+        combined = sorted(set(bat + bowl))
+        if combined:
+            return combined
+
+        # Fallback: derive real squad from indexed SQLite analytics DB (recent seasons first)
+        db_path = Path(settings.ANALYTICS_DB_PATH)
+        if not db_path.exists():
+            return []
+        import sqlite3
+        conn = sqlite3.connect(str(db_path))
+        try:
+            bat_rows = conn.execute(
+                """
+                SELECT batter, SUM(runs) as r, MAX(year) as yr
+                FROM historical_batting
+                WHERE batting_team = ?
+                GROUP BY batter
+                ORDER BY yr DESC, r DESC
+                LIMIT 28
+                """,
+                (team,),
+            ).fetchall()
+            bowl_rows = conn.execute(
+                """
+                SELECT bowler, SUM(wickets) as w, MAX(year) as yr
+                FROM historical_bowling
+                WHERE bowling_team = ?
+                GROUP BY bowler
+                ORDER BY yr DESC, w DESC
+                LIMIT 18
+                """,
+                (team,),
+            ).fetchall()
+            return sorted(set([r[0] for r in bat_rows] + [r[0] for r in bowl_rows]))
+        finally:
+            conn.close()
 
     def _xi_strength(self, xi_list: list[str]) -> dict[str, float]:
         lb = self.artifacts.get("latest_bat")
         lbw = self.artifacts.get("latest_bowl")
         ba, bs, bw, be = 22.0, 125.0, 0.9, 8.2
+        used_pkl = False
         if lb is not None and xi_list:
             sub = lb[lb["batter"].isin(xi_list)]
             if len(sub):
                 ba = float(sub["rolling_avg_runs"].mean())
                 bs = float(sub["rolling_avg_sr"].mean())
+                used_pkl = True
         if lbw is not None and xi_list:
             sub = lbw[lbw["bowler"].isin(xi_list)]
             if len(sub):
                 bw = float(sub["rolling_avg_wkt"].mean())
                 be = float(sub["rolling_avg_econ"].mean())
+                used_pkl = True
+
+        # SQLite fallback for XI strength when pickle stats aren't loaded
+        if not used_pkl and xi_list:
+            db_path = Path(settings.ANALYTICS_DB_PATH)
+            if db_path.exists():
+                import sqlite3
+                conn = sqlite3.connect(str(db_path))
+                try:
+                    ph = ",".join("?" for _ in xi_list)
+                    b_row = conn.execute(
+                        f"SELECT AVG(runs), SUM(runs)*100.0/MAX(SUM(balls),1) FROM historical_batting WHERE batter IN ({ph})",
+                        xi_list,
+                    ).fetchone()
+                    if b_row and b_row[0] is not None:
+                        ba = float(b_row[0])
+                        bs = float(b_row[1] or 125.0)
+                    bw_row = conn.execute(
+                        f"SELECT AVG(wickets), SUM(runs_conceded)*6.0/MAX(SUM(legal_balls),1) FROM historical_bowling WHERE bowler IN ({ph})",
+                        xi_list,
+                    ).fetchone()
+                    if bw_row and bw_row[0] is not None:
+                        bw = float(bw_row[0])
+                        be = float(bw_row[1] or 8.2)
+                finally:
+                    conn.close()
         return {
             "bat_avg": round(ba, 2),
             "bat_sr": round(bs, 2),
