@@ -25,6 +25,29 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
   const [wicketType, setWicketType] = useState<string>('');
   const [fielder, setFielder] = useState('');
   const [msg, setMsg] = useState('');
+  const [battingPlayers, setBattingPlayers] = useState<string[]>([]);
+  const [bowlingPlayers, setBowlingPlayers] = useState<string[]>([]);
+
+  const loadSquadsForInnings = useCallback(async (s: any, activeInn: any) => {
+    if (!s || !activeInn) return;
+    try {
+      const [batRes, bowlRes] = await Promise.all([
+        api.teamSquad(activeInn.batting_team_id).catch(() => ({ players: [] })),
+        api.teamSquad(activeInn.bowling_team_id).catch(() => ({ players: [] })),
+      ]);
+      const batIsT1 = activeInn.batting_team_id === s.match.team1?.id;
+      const batXi: string[] = batIsT1 ? (s.playing_xi?.team1 || []) : (s.playing_xi?.team2 || []);
+      const bowlXi: string[] = batIsT1 ? (s.playing_xi?.team2 || []) : (s.playing_xi?.team1 || []);
+
+      const batList = Array.from(new Set([...(batRes.players || []).map((p: any) => p.full_name), ...batXi]));
+      const bowlList = Array.from(new Set([...(bowlRes.players || []).map((p: any) => p.full_name), ...bowlXi]));
+      setBattingPlayers(batList);
+      setBowlingPlayers(bowlList);
+    } catch {
+      setBattingPlayers([]);
+      setBowlingPlayers([]);
+    }
+  }, []);
 
   const loadState = useCallback(async (id: string) => {
     if (!id) return;
@@ -32,6 +55,7 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
     setState(s);
     const activeInn = s.innings?.[s.innings.length - 1];
     if (activeInn) {
+      loadSquadsForInnings(s, activeInn);
       if (activeInn.next_striker) setBatter(activeInn.next_striker);
       else if (activeInn.last_striker) setBatter(activeInn.last_striker);
       if (activeInn.next_non_striker) setNonStriker(activeInn.next_non_striker);
@@ -51,7 +75,7 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
         overs_limit: s.match.overs_limit,
       }).then(setWinProb).catch(() => {});
     }
-  }, []);
+  }, [loadSquadsForInnings]);
 
   useEffect(() => {
     api.matches().then((list) => {
@@ -252,7 +276,8 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
                       setWicketType('');
                       setFielder('');
                       const inn2 = s.innings?.[1];
-                      setMsg(`First Innings Done! Target: ${inn2?.target_runs ?? '—'}. Enter 2nd innings openers & bowler.`);
+                      if (inn2) loadSquadsForInnings(s, inn2);
+                      setMsg(`First Innings Done! Target: ${inn2?.target_runs ?? '—'}. Select 2nd innings openers & bowler.`);
                     } finally {
                       setBusy(false);
                     }
@@ -274,16 +299,40 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <div>
-              <label className="text-[11px] uppercase text-slate-400">Striker</label>
-              <input value={batter} onChange={(e) => setBatter(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Batter name" />
+              <label className="text-[11px] uppercase text-slate-400">Striker ({activeInn?.batting_short || 'BAT'})</label>
+              {battingPlayers.length > 0 ? (
+                <select value={batter} onChange={(e) => setBatter(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">
+                  <option value="">Select striker…</option>
+                  {batter && !battingPlayers.includes(batter) && <option value={batter}>{batter}</option>}
+                  {battingPlayers.map((p) => <option key={p} value={p}>{p}</option>)}
+                </select>
+              ) : (
+                <input value={batter} onChange={(e) => setBatter(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Add squad in Match Mgmt or type…" />
+              )}
             </div>
             <div>
-              <label className="text-[11px] uppercase text-slate-400">Non-Striker</label>
-              <input value={nonStriker} onChange={(e) => setNonStriker(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Non-striker name" />
+              <label className="text-[11px] uppercase text-slate-400">Non-Striker ({activeInn?.batting_short || 'BAT'})</label>
+              {battingPlayers.length > 0 ? (
+                <select value={nonStriker} onChange={(e) => setNonStriker(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">
+                  <option value="">Select non-striker…</option>
+                  {nonStriker && !battingPlayers.includes(nonStriker) && <option value={nonStriker}>{nonStriker}</option>}
+                  {battingPlayers.filter((p) => p !== batter || p === nonStriker).map((p) => <option key={p} value={p}>{p}</option>)}
+                </select>
+              ) : (
+                <input value={nonStriker} onChange={(e) => setNonStriker(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Add squad in Match Mgmt or type…" />
+              )}
             </div>
             <div>
-              <label className="text-[11px] uppercase text-slate-400">Bowler</label>
-              <input value={bowler} onChange={(e) => setBowler(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Bowler name" />
+              <label className="text-[11px] uppercase text-slate-400">Bowler ({activeInn?.bowling_team || 'BOWL'})</label>
+              {bowlingPlayers.length > 0 ? (
+                <select value={bowler} onChange={(e) => setBowler(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">
+                  <option value="">Select bowler…</option>
+                  {bowler && !bowlingPlayers.includes(bowler) && <option value={bowler}>{bowler}</option>}
+                  {bowlingPlayers.map((p) => <option key={p} value={p}>{p}</option>)}
+                </select>
+              ) : (
+                <input value={bowler} onChange={(e) => setBowler(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Add squad in Match Mgmt or type…" />
+              )}
             </div>
           </div>
 
@@ -313,7 +362,14 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
             </div>
             <div>
               <label className="text-[11px] uppercase text-slate-400">Fielder (optional)</label>
-              <input value={fielder} onChange={(e) => setFielder(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Fielder name" />
+              {bowlingPlayers.length > 0 ? (
+                <select value={fielder} onChange={(e) => setFielder(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">
+                  <option value="">None</option>
+                  {bowlingPlayers.map((p) => <option key={p} value={p}>{p}</option>)}
+                </select>
+              ) : (
+                <input value={fielder} onChange={(e) => setFielder(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Fielder name" />
+              )}
             </div>
           </div>
 
