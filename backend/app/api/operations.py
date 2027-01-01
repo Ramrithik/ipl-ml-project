@@ -407,6 +407,96 @@ def remove_team_from_tournament(tournament_id: str, team_id: str, db: Session = 
     return get_tournament_detail(tournament_id, db)
 
 
+@router.get("/tournaments/{tournament_id}/standings")
+def get_tournament_standings(tournament_id: str, db: Session = Depends(get_db)):
+    """Compute real tournament Points Table and official Net Run Rate (NRR) from completed matches."""
+    t = db.get(Tournament, tournament_id)
+    if not t:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+
+    links = db.query(TournamentTeam).filter(TournamentTeam.tournament_id == tournament_id).all()
+    table: dict[str, dict[str, Any]] = {}
+    for lk in links:
+        team = db.get(Team, lk.team_id)
+        if not team:
+            continue
+        table[team.id] = {
+            "team_id": team.id,
+            "team": team.name,
+            "short_name": team.short_name,
+            "group_name": lk.group_name,
+            "played": 0,
+            "won": 0,
+            "lost": 0,
+            "tied": 0,
+            "points": 0,
+            "runs_for": 0,
+            "balls_for": 0,
+            "runs_against": 0,
+            "balls_against": 0,
+            "nrr": 0.0,
+        }
+
+    matches = (
+        db.query(Match)
+        .filter(Match.tournament_id == tournament_id, Match.status == "completed")
+        .all()
+    )
+    for m in matches:
+        for tid in (m.team1_id, m.team2_id):
+            if tid not in table:
+                tm = db.get(Team, tid)
+                if not tm:
+                    continue
+                table[tid] = {
+                    "team_id": tm.id,
+                    "team": tm.name,
+                    "short_name": tm.short_name,
+                    "group_name": "—",
+                    "played": 0, "won": 0, "lost": 0, "tied": 0, "points": 0,
+                    "runs_for": 0, "balls_for": 0, "runs_against": 0, "balls_against": 0, "nrr": 0.0,
+                }
+        t1_row, t2_row = table[m.team1_id], table[m.team2_id]
+        t1_row["played"] += 1
+        t2_row["played"] += 1
+        if m.winner_team_id == m.team1_id:
+            t1_row["won"] += 1
+            t1_row["points"] += 2
+            t2_row["lost"] += 1
+        elif m.winner_team_id == m.team2_id:
+            t2_row["won"] += 1
+            t2_row["points"] += 2
+            t1_row["lost"] += 1
+        else:
+            t1_row["tied"] += 1
+            t2_row["tied"] += 1
+            t1_row["points"] += 1
+            t2_row["points"] += 1
+
+        inns = db.query(Innings).filter(Innings.match_id == m.id).all()
+        for inn in inns:
+            bat_r = table.get(inn.batting_team_id)
+            bowl_r = table.get(inn.bowling_team_id)
+            # ICC NRR rule: if all out, full quota of overs counts as balls faced
+            eff_balls = m.overs_limit * 6 if inn.total_wickets >= 10 else max(inn.legal_balls, 0)
+            if bat_r:
+                bat_r["runs_for"] += inn.total_runs
+                bat_r["balls_for"] += eff_balls
+            if bowl_r:
+                bowl_r["runs_against"] += inn.total_runs
+                bowl_r["balls_against"] += eff_balls
+
+    standings = []
+    for row in table.values():
+        rr_for = (row["runs_for"] / (row["balls_for"] / 6.0)) if row["balls_for"] > 0 else 0.0
+        rr_against = (row["runs_against"] / (row["balls_against"] / 6.0)) if row["balls_against"] > 0 else 0.0
+        row["nrr"] = round(rr_for - rr_against, 3)
+        standings.append(row)
+
+    standings.sort(key=lambda r: (r["points"], r["won"], r["nrr"]), reverse=True)
+    return {"tournament_id": tournament_id, "tournament_name": t.name, "standings": standings}
+
+
 @router.post("/tournaments")
 def create_tournament(payload: TournamentCreate, db: Session = Depends(get_db)):
     t = Tournament(**payload.model_dump())

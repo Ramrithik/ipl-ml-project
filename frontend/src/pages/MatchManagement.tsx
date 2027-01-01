@@ -13,6 +13,7 @@ export default function MatchManagement({ onNavigate }: { onNavigate: (p: string
   // Selected tournament builder state
   const [selectedTourneyId, setSelectedTourneyId] = useState('');
   const [tourneyDetail, setTourneyDetail] = useState<any>(null);
+  const [standings, setStandings] = useState<any[]>([]);
   const [existingTeamToAdd, setExistingTeamToAdd] = useState('');
   const [newTourneyTeamName, setNewTourneyTeamName] = useState('');
   const [newTourneyTeamShort, setNewTourneyTeamShort] = useState('');
@@ -49,12 +50,17 @@ export default function MatchManagement({ onNavigate }: { onNavigate: (p: string
   const [role, setRole] = useState('Batter');
 
   const loadTourneyDetail = useCallback(async (id: string) => {
-    if (!id) { setTourneyDetail(null); return; }
+    if (!id) { setTourneyDetail(null); setStandings([]); return; }
     try {
-      const detail = await api.tournamentDetail(id);
+      const [detail, st] = await Promise.all([
+        api.tournamentDetail(id),
+        api.tournamentStandings(id).catch(() => ({ standings: [] })),
+      ]);
       setTourneyDetail(detail);
+      setStandings(st.standings || []);
     } catch {
       setTourneyDetail(null);
+      setStandings([]);
     }
   }, []);
 
@@ -321,6 +327,47 @@ export default function MatchManagement({ onNavigate }: { onNavigate: (p: string
                     </button>
                   </div>
                 </div>
+
+                {/* Tournament Points Table & NRR */}
+                {standings.length > 0 && (
+                  <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+                    <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
+                      <Trophy className="h-4 w-4 text-amber-400" /> Points Table & Net Run Rate (NRR)
+                    </h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs tabular-nums">
+                        <thead className="border-b border-slate-800 text-slate-400">
+                          <tr>
+                            <th className="py-2">#</th>
+                            <th className="py-2">Team</th>
+                            <th className="py-2 text-right">P</th>
+                            <th className="py-2 text-right">W</th>
+                            <th className="py-2 text-right">L</th>
+                            <th className="py-2 text-right">T</th>
+                            <th className="py-2 text-right">NRR</th>
+                            <th className="py-2 text-right">Pts</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/60">
+                          {standings.map((row: any, idx: number) => (
+                            <tr key={row.team_id}>
+                              <td className="py-2 text-slate-500">{idx + 1}</td>
+                              <td className="py-2 font-medium text-white">{row.team} <span className="text-slate-500">({row.short_name})</span></td>
+                              <td className="py-2 text-right text-slate-300">{row.played}</td>
+                              <td className="py-2 text-right text-emerald-400">{row.won}</td>
+                              <td className="py-2 text-right text-rose-400">{row.lost}</td>
+                              <td className="py-2 text-right text-slate-400">{row.tied}</td>
+                              <td className={`py-2 text-right font-medium ${row.nrr >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                                {row.nrr >= 0 ? `+${row.nrr.toFixed(3)}` : row.nrr.toFixed(3)}
+                              </td>
+                              <td className="py-2 text-right font-bold text-white">{row.points}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
 
                 {/* Step 3: Team Squads (Add Registered Players) */}
                 <div className="space-y-3">

@@ -67,6 +67,7 @@ export const api = {
   tournaments: () => req('/api/tournaments'),
   createTournament: (body: any) => req('/api/tournaments', { method: 'POST', body: JSON.stringify(body) }),
   tournamentDetail: (id: string) => req(`/api/tournaments/${encodeURIComponent(id)}`),
+  tournamentStandings: (id: string) => req(`/api/tournaments/${encodeURIComponent(id)}/standings`),
   addTeamToTournament: (id: string, body: any) =>
     req(`/api/tournaments/${encodeURIComponent(id)}/teams`, { method: 'POST', body: JSON.stringify(body) }),
   removeTeamFromTournament: (id: string, teamId: string) =>

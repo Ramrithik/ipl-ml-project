@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Undo2, Award, ShieldAlert, PlayCircle, RefreshCw, Activity } from 'lucide-react';
+import { Undo2, Award, ShieldAlert, PlayCircle, RefreshCw, Activity, ArrowLeftRight, Download } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell } from 'recharts';
 import { api } from '../services/api';
 import { BallBadge, StatCard } from '../components/cricket/CricketVisuals';
@@ -320,6 +320,33 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
                 </button>
               )}
               <button
+                onClick={() => {
+                  const prevB = batter;
+                  setBatter(nonStriker);
+                  setNonStriker(prevB);
+                  setMsg('Swapped striker & non-striker.');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                title="Swap Strike"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" /> Swap Strike
+              </button>
+              <button
+                onClick={() => {
+                  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${(state.match.title || 'match').replace(/\s+/g, '_')}_report.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                title="Export Match Report"
+              >
+                <Download className="h-3.5 w-3.5" /> Export Report
+              </button>
+              <button
                 onClick={handleUndo}
                 disabled={busy}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
@@ -539,6 +566,45 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
           </table>
         </div>
       </div>
+
+      {/* Fall of Wickets & Partnerships */}
+      {((activeInn?.fall_of_wickets || []).length > 0 || (activeInn?.partnerships || []).length > 0) && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+            <h3 className="mb-3 text-sm font-semibold text-white">Fall of Wickets</h3>
+            {(activeInn?.fall_of_wickets || []).length === 0 ? (
+              <div className="text-xs text-slate-500">No wickets fallen yet.</div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {(activeInn?.fall_of_wickets || []).map((f: any) => (
+                  <div key={f.wicket_number} className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs tabular-nums">
+                    <span className="font-bold text-rose-300">{f.wicket_number}-{f.score}</span>
+                    <span className="ml-1.5 text-slate-200">{f.batter}</span>
+                    <span className="ml-1.5 text-slate-400">({f.overs} ov)</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+            <h3 className="mb-3 text-sm font-semibold text-white">Partnerships</h3>
+            <div className="space-y-2 text-xs tabular-nums">
+              {(activeInn?.partnerships || []).map((p: any) => (
+                <div key={p.wicket_number} className="flex items-center justify-between rounded-lg bg-slate-900/60 px-3 py-2">
+                  <span className="text-slate-300">
+                    #{p.wicket_number} {p.batters?.join(' & ')}
+                    {p.is_active && <span className="ml-1.5 text-[10px] font-semibold text-emerald-400">*</span>}
+                  </span>
+                  <span className="font-bold text-white">
+                    {p.runs} <span className="font-normal text-slate-400">({p.balls} balls)</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Phase stats, Awards & Audit Log */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
