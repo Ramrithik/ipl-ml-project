@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import {
   LayoutDashboard, Radio, ClipboardEdit, Settings2, LineChart, Crosshair,
-  Target, GitCompare, Users, Dices, Database, Menu, X,
+  Target, GitCompare, Users, Dices, Database, Menu, X, Eye,
 } from 'lucide-react';
 import CommandCentre from './pages/CommandCentre';
 import LiveMatchAndScoring from './pages/LiveMatchAndScoring';
 import MatchManagement from './pages/MatchManagement';
 import PlayerStudios from './pages/PlayerStudios';
 import MatchAnalytics from './pages/MatchAnalytics';
+import HawkEyeSuite from './pages/HawkEyeSuite';
 import PlayerComparison from './pages/PlayerComparison';
 import PlayingXILab from './pages/PlayingXILab';
 import MatchSimulator from './pages/MatchSimulator';
@@ -19,6 +20,7 @@ const NAV = [
   { id: 'scoring', label: 'Live Scoring', icon: ClipboardEdit },
   { id: 'matches', label: 'Match Management', icon: Settings2 },
   { id: 'analytics', label: 'Match Analytics', icon: LineChart },
+  { id: 'hawkeye', label: 'Hawk-Eye Lab (8 Views)', icon: Eye },
   { id: 'batsman', label: 'Batsman Studio', icon: Crosshair },
   { id: 'bowler', label: 'Bowler Studio', icon: Target },
   { id: 'compare', label: 'Player Comparison', icon: GitCompare },
@@ -109,6 +111,7 @@ export default function App() {
           {page === 'scoring' && <LiveMatchAndScoring mode="scoring" />}
           {page === 'matches' && <MatchManagement onNavigate={setPage} />}
           {page === 'analytics' && <MatchAnalytics initialMatchId={selectedMatchId} />}
+          {page === 'hawkeye' && <HawkEyeSuite />}
           {page === 'batsman' && <PlayerStudios mode="batsman" datasetGroup={datasetGroup} />}
           {page === 'bowler' && <PlayerStudios mode="bowler" datasetGroup={datasetGroup} />}
           {page === 'compare' && <PlayerComparison datasetGroup={datasetGroup} />}
