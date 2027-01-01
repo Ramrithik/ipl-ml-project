@@ -151,54 +151,72 @@ class CricketPredictor:
             conn.close()
 
     def _xi_strength(self, xi_list: list[str]) -> dict[str, float]:
-        lb = self.artifacts.get("latest_bat")
-        lbw = self.artifacts.get("latest_bowl")
-        ba, bs, bw, be = 22.0, 125.0, 0.9, 8.2
-        used_pkl = False
-        if lb is not None and xi_list:
-            sub = lb[lb["batter"].isin(xi_list)]
-            if len(sub):
-                ba = float(sub["rolling_avg_runs"].mean())
-                bs = float(sub["rolling_avg_sr"].mean())
-                used_pkl = True
-        if lbw is not None and xi_list:
-            sub = lbw[lbw["bowler"].isin(xi_list)]
-            if len(sub):
-                bw = float(sub["rolling_avg_wkt"].mean())
-                be = float(sub["rolling_avg_econ"].mean())
-                used_pkl = True
+        ba, bs, bw, be = 24.0, 128.0, 0.9, 8.2
+        used_db = False
 
-        # SQLite fallback for XI strength when pickle stats aren't loaded
-        if not used_pkl and xi_list:
-            db_path = Path(settings.ANALYTICS_DB_PATH)
-            if db_path.exists():
-                import sqlite3
-                conn = sqlite3.connect(str(db_path))
-                try:
-                    ph = ",".join("?" for _ in xi_list)
-                    b_row = conn.execute(
-                        f"SELECT AVG(runs), SUM(runs)*100.0/MAX(SUM(balls),1) FROM historical_batting WHERE batter IN ({ph})",
-                        xi_list,
-                    ).fetchone()
-                    if b_row and b_row[0] is not None:
-                        ba = float(b_row[0])
-                        bs = float(b_row[1] or 125.0)
-                    bw_row = conn.execute(
-                        f"SELECT AVG(wickets), SUM(runs_conceded)*6.0/MAX(SUM(legal_balls),1) FROM historical_bowling WHERE bowler IN ({ph})",
-                        xi_list,
-                    ).fetchone()
-                    if bw_row and bw_row[0] is not None:
-                        bw = float(bw_row[0])
-                        be = float(bw_row[1] or 8.2)
-                finally:
-                    conn.close()
+        # Compute TRUE cricket averages directly from the verified SQLite analytics DB
+        db_path = Path(settings.ANALYTICS_DB_PATH)
+        if db_path.exists() and xi_list:
+            import sqlite3
+            conn = sqlite3.connect(str(db_path))
+            try:
+                ph = ",".join("?" for _ in xi_list)
+                b_row = conn.execute(
+                    f"""
+                    SELECT
+                        SUM(runs) * 1.0 / MAX(SUM(dismissed), 1),
+                        SUM(runs) * 100.0 / MAX(SUM(balls), 1)
+                    FROM historical_batting
+                    WHERE dataset_group = 'IPL' AND batter IN ({ph})
+                    """,
+                    xi_list,
+                ).fetchone()
+                if b_row and b_row[0] is not None and b_row[0] > 0:
+                    ba = float(b_row[0])
+                    bs = float(b_row[1] or 128.0)
+                    used_db = True
+
+                bw_row = conn.execute(
+                    f"""
+                    SELECT
+                        SUM(wickets) * 1.0 / MAX(COUNT(*), 1),
+                        SUM(runs_conceded) * 6.0 / MAX(SUM(legal_balls), 1)
+                    FROM historical_bowling
+                    WHERE dataset_group = 'IPL' AND bowler IN ({ph})
+                    """,
+                    xi_list,
+                ).fetchone()
+                if bw_row and bw_row[0] is not None and bw_row[1] is not None and bw_row[1] > 0:
+                    bw = float(bw_row[0])
+                    be = float(bw_row[1])
+                    used_db = True
+            finally:
+                conn.close()
+
+        if not used_db and xi_list:
+            lb = self.artifacts.get("latest_bat")
+            lbw = self.artifacts.get("latest_bowl")
+            if lb is not None:
+                sub = lb[lb["batter"].isin(xi_list)]
+                if len(sub):
+                    ba = min(60.0, float(sub["rolling_avg_runs"].dropna().mean() or 24.0))
+                    bs = float(sub["rolling_avg_sr"].dropna().mean() or 128.0)
+            if lbw is not None:
+                sub = lbw[lbw["bowler"].isin(xi_list)]
+                if len(sub):
+                    bw = float(sub["rolling_avg_wkt"].dropna().mean() or 0.9)
+                    be = float(sub["rolling_avg_econ"].dropna().mean() or 8.2)
+
+        bat_depth = max(0.0, min(100.0, (ba / 40.0) * 55.0 + ((bs - 90.0) / 80.0) * 45.0))
+        bowl_strength = max(0.0, min(100.0, (bw / 1.8) * 50.0 + ((10.5 - be) / 4.0) * 50.0))
+
         return {
             "bat_avg": round(ba, 2),
             "bat_sr": round(bs, 2),
             "bowl_wkt": round(bw, 2),
             "bowl_econ": round(be, 2),
-            "batting_depth_score": round(min(100.0, ba * 1.8 + (bs - 100.0) * 0.6), 1),
-            "bowling_strength_score": round(min(100.0, bw * 32.0 + max(0.0, 10.5 - be) * 14.0), 1),
+            "batting_depth_score": round(bat_depth, 1),
+            "bowling_strength_score": round(bowl_strength, 1),
         }
 
     def predict_win_probability(
