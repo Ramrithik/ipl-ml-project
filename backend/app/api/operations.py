@@ -90,16 +90,39 @@ def _build_match_state(db: Session, match: Match) -> dict[str, Any]:
         inn.total_wickets = state["total_wickets"]
         inn.legal_balls = state["legal_balls"]
         inn.is_completed = state["is_complete"]
+        bat_name = teams_map.get(inn.batting_team_id, {}).get("name", "")
+        bowl_name = teams_map.get(inn.bowling_team_id, {}).get("name", "")
         state.update({
             "id": inn.id,
             "innings_number": inn.innings_number,
             "batting_team_id": inn.batting_team_id,
             "bowling_team_id": inn.bowling_team_id,
-            "batting_team": teams_map.get(inn.batting_team_id, {}).get("name", ""),
+            "batting_team": bat_name,
             "batting_short": teams_map.get(inn.batting_team_id, {}).get("short_name", ""),
-            "bowling_team": teams_map.get(inn.bowling_team_id, {}).get("name", ""),
+            "bowling_team": bowl_name,
         })
         innings_states.append(state)
+
+        # Auto-complete match when 2nd innings finishes (chase achieved, all out, or overs finished)
+        if inn.innings_number == 2:
+            if state["is_complete"]:
+                match.status = "completed"
+                if target is not None and state["total_runs"] >= target:
+                    match.winner_team_id = inn.batting_team_id
+                    wkts_left = max(0, 10 - state["total_wickets"])
+                    match.result_summary = f"{bat_name} won by {wkts_left} wicket{'s' if wkts_left != 1 else ''}"
+                elif target is not None and state["total_runs"] == target - 1:
+                    match.winner_team_id = None
+                    match.result_summary = "Match Tied"
+                elif target is not None:
+                    match.winner_team_id = inn.bowling_team_id
+                    runs_margin = (target - 1) - state["total_runs"]
+                    match.result_summary = f"{bowl_name} won by {runs_margin} run{'s' if runs_margin != 1 else ''}"
+            elif match.status == "completed" and match.result_summary:
+                # Re-open if a delivery was undone so chase is active again
+                match.status = "live"
+                match.winner_team_id = None
+                match.result_summary = None
 
     db.commit()
 
@@ -389,6 +412,11 @@ async def record_delivery(match_id: str, payload: DeliveryCreate, db: Session = 
     if not inn:
         raise HTTPException(status_code=400, detail=f"Innings {inn_num} not started yet.")
 
+    if match.status == "completed":
+        raise HTTPException(status_code=400, detail="Match is already completed. Undo the last delivery to continue scoring.")
+    if inn.is_completed:
+        raise HTTPException(status_code=400, detail=f"Innings {inn_num} is already complete.")
+
     ev = DeliveryEvent(
         batter=payload.batter.strip(),
         non_striker=payload.non_striker.strip(),
@@ -457,7 +485,8 @@ async def record_delivery(match_id: str, payload: DeliveryCreate, db: Session = 
             "wicket_type": delivery.wicket_type,
         },
     ))
-    match.status = "live"
+    if match.status != "completed":
+        match.status = "live"
     db.commit()
 
     state = _build_match_state(db, match)

@@ -173,11 +173,15 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
             </div>
             <div className="mt-1 text-lg font-bold text-white">{activeInn?.batting_team} vs {activeInn?.bowling_team}</div>
             <div className="text-xs text-slate-400">{state.match.venue}</div>
-            {activeInn?.target_runs && (
+            {state.match.status === 'completed' && state.match.result_summary ? (
+              <div className="mt-1.5 inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/20 px-3 py-0.5 text-xs font-bold text-emerald-300">
+                MATCH COMPLETED — {state.match.result_summary}
+              </div>
+            ) : activeInn?.target_runs ? (
               <div className="mt-1.5 inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300 tabular-nums">
                 Target: {activeInn.target_runs} · Need {activeInn.runs_required} off {activeInn.balls_remaining} balls
               </div>
-            )}
+            ) : null}
           </div>
           <div className="flex items-baseline gap-3 tabular-nums">
             <span className="text-5xl font-extrabold text-white">
@@ -313,14 +317,23 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
             </div>
           </div>
 
+          {/* Match Complete Notice */}
+          {(state.match.status === 'completed' || activeInn?.is_complete) && (
+            <div className="mt-4 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs font-semibold text-emerald-300">
+              {state.match.status === 'completed'
+                ? `Match Completed: ${state.match.result_summary || 'Chase finished'}. Scoring is locked (use Undo Last if you need to correct the final ball).`
+                : 'Innings Complete! Click "First Innings Done" above to start the 2nd innings.'}
+            </div>
+          )}
+
           {/* Big Touch-Friendly Run Buttons */}
           <div className="mt-5 grid grid-cols-4 gap-3 sm:grid-cols-7">
             {[0, 1, 2, 3, 4, 5, 6].map((r) => (
               <button
                 key={r}
-                disabled={busy}
+                disabled={busy || state.match.status === 'completed' || activeInn?.is_complete}
                 onClick={() => handleRecord(r)}
-                className={`rounded-xl py-4 text-xl font-bold transition active:scale-95 ${
+                className={`rounded-xl py-4 text-xl font-bold transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 ${
                   r === 4
                     ? 'bg-blue-600 text-white hover:bg-blue-500'
                     : r === 6
