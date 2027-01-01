@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Undo2, Award, ShieldAlert, PlayCircle, RefreshCw } from 'lucide-react';
+import { Undo2, Award, ShieldAlert, PlayCircle, RefreshCw, Activity } from 'lucide-react';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell } from 'recharts';
 import { api } from '../services/api';
 import { BallBadge, StatCard } from '../components/cricket/CricketVisuals';
 
@@ -315,6 +316,43 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
           </div>
 
           {msg && <div className="mt-3 text-xs font-medium text-emerald-400">{msg}</div>}
+        </div>
+      )}
+
+      {/* Live Momentum Chart */}
+      {(activeInn?.over_summary || []).length > 0 && (
+        <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Activity className="h-4 w-4 text-emerald-400" /> Live Momentum (Runs Per Over)
+            </h3>
+            <div className="flex items-center gap-3 text-[11px] text-slate-400">
+              <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-emerald-500" /> High Scoring (10+)</span>
+              <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-blue-500" /> Steady</span>
+              <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-rose-500" /> Wicket Over</span>
+            </div>
+          </div>
+          <div className="h-48">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={activeInn.over_summary}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" />
+                <XAxis dataKey="over" stroke="#94a3b8" fontSize={11} tickFormatter={(v) => `Ov ${v}`} />
+                <YAxis stroke="#94a3b8" fontSize={11} allowDecimals={false} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }}
+                  formatter={(val: any, _name: any, item: any) => [`${val} runs (${item.payload.wickets} wkt)`, `Over ${item.payload.over}`]}
+                />
+                <Bar dataKey="runs" radius={[4, 4, 0, 0]}>
+                  {(activeInn.over_summary || []).map((entry: any, idx: number) => (
+                    <Cell
+                      key={idx}
+                      fill={entry.wickets > 0 ? '#f43f5e' : entry.runs >= 10 ? '#00C853' : '#0A84FF'}
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
         </div>
       )}
 
