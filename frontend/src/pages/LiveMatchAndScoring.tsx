@@ -56,10 +56,13 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
     const activeInn = s.innings?.[s.innings.length - 1];
     if (activeInn) {
       loadSquadsForInnings(s, activeInn);
-      if (activeInn.next_striker) setBatter(activeInn.next_striker);
-      else if (activeInn.last_striker) setBatter(activeInn.last_striker);
-      if (activeInn.next_non_striker) setNonStriker(activeInn.next_non_striker);
-      else if (activeInn.last_non_striker) setNonStriker(activeInn.last_non_striker);
+      if ((activeInn.timeline || []).length > 0) {
+        setBatter(activeInn.next_striker ?? '');
+        setNonStriker(activeInn.next_non_striker ?? '');
+      } else {
+        setBatter('');
+        setNonStriker('');
+      }
       if (activeInn.last_bowler) setBowler(activeInn.last_bowler);
 
       // Live ML win probability
@@ -105,6 +108,12 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
 
   const activeInn = state?.innings?.[state.innings.length - 1];
 
+  // Exclude already-out batters from Striker / Non-Striker dropdown selection
+  const dismissedBatters = new Set<string>(
+    (activeInn?.batting_card || []).filter((b: any) => b.is_out).map((b: any) => b.player)
+  );
+  const availableBatters = battingPlayers.filter((p) => !dismissedBatters.has(p));
+
   const handleRecord = async (batterRuns: number) => {
     if (!selectedId || !batter || !nonStriker || !bowler) {
       setMsg('Please set striker, non-striker, and bowler names.');
@@ -127,12 +136,16 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
       const updated = await api.recordDelivery(selectedId, payload);
       setState(updated);
       const inn = updated.innings?.[updated.innings.length - 1];
-      if (inn?.next_striker) setBatter(inn.next_striker);
-      if (inn?.next_non_striker) setNonStriker(inn.next_non_striker);
+      setBatter(inn?.next_striker ?? '');
+      setNonStriker(inn?.next_non_striker ?? '');
       setExtrasType('');
       setWicketType('');
       setFielder('');
-      setMsg(`Recorded ${batterRuns}${payload.extras_type ? ` + ${payload.extras_type}` : ''}${payload.wicket_type ? ' WICKET' : ''}`);
+      setMsg(
+        payload.wicket_type
+          ? `WICKET! ${payload.dismissed_player || batter} is out — select next batter.`
+          : `Recorded ${batterRuns}${payload.extras_type ? ` + ${payload.extras_type}` : ''}`
+      );
     } catch (e: any) {
       setMsg(`Error: ${e.message}`);
     } finally {
@@ -148,6 +161,11 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
     try {
       const updated = await api.undoDelivery(selectedId, last.delivery_id);
       setState(updated);
+      const inn = updated.innings?.[updated.innings.length - 1];
+      if ((inn?.timeline || []).length > 0) {
+        setBatter(inn?.next_striker ?? '');
+        setNonStriker(inn?.next_non_striker ?? '');
+      }
       setMsg('Last delivery undone & logged in audit trail.');
     } finally {
       setBusy(false);
@@ -303,8 +321,8 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
               {battingPlayers.length > 0 ? (
                 <select value={batter} onChange={(e) => setBatter(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">
                   <option value="">Select striker…</option>
-                  {batter && !battingPlayers.includes(batter) && <option value={batter}>{batter}</option>}
-                  {battingPlayers.map((p) => <option key={p} value={p}>{p}</option>)}
+                  {batter && !dismissedBatters.has(batter) && !availableBatters.includes(batter) && <option value={batter}>{batter}</option>}
+                  {availableBatters.filter((p) => p !== nonStriker || p === batter).map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               ) : (
                 <input value={batter} onChange={(e) => setBatter(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Add squad in Match Mgmt or type…" />
@@ -315,8 +333,8 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
               {battingPlayers.length > 0 ? (
                 <select value={nonStriker} onChange={(e) => setNonStriker(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">
                   <option value="">Select non-striker…</option>
-                  {nonStriker && !battingPlayers.includes(nonStriker) && <option value={nonStriker}>{nonStriker}</option>}
-                  {battingPlayers.filter((p) => p !== batter || p === nonStriker).map((p) => <option key={p} value={p}>{p}</option>)}
+                  {nonStriker && !dismissedBatters.has(nonStriker) && !availableBatters.includes(nonStriker) && <option value={nonStriker}>{nonStriker}</option>}
+                  {availableBatters.filter((p) => p !== batter || p === nonStriker).map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               ) : (
                 <input value={nonStriker} onChange={(e) => setNonStriker(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Add squad in Match Mgmt or type…" />
