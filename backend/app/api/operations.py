@@ -16,7 +16,9 @@ from app.database.models import (
     PlayingXI,
     ScoringAuditLog,
     Team,
+    TeamMembership,
     Tournament,
+    TournamentTeam,
 )
 from app.live.ws_manager import ws_manager
 from app.schemas.schemas import (
@@ -25,7 +27,9 @@ from app.schemas.schemas import (
     MatchCreate,
     MatchStatusUpdate,
     PlayerCreate,
+    SquadAddPlayer,
     TeamCreate,
+    TournamentAddTeam,
     TournamentCreate,
 )
 from app.scoring.engine import (
@@ -242,21 +246,165 @@ def create_team(payload: TeamCreate, db: Session = Depends(get_db)):
     return {"id": team.id, "name": team.name, "short_name": team.short_name}
 
 
+def _get_team_squad(db: Session, team_id: str) -> list[dict[str, Any]]:
+    rows = (
+        db.query(Player, TeamMembership)
+        .join(TeamMembership, TeamMembership.player_id == Player.id)
+        .filter(TeamMembership.team_id == team_id, TeamMembership.is_active == True)  # noqa: E712
+        .order_by(Player.full_name)
+        .all()
+    )
+    return [
+        {
+            "id": p.id,
+            "full_name": p.full_name,
+            "playing_role": p.playing_role,
+            "country": p.country,
+            "jersey_number": p.jersey_number,
+            "season": m.season,
+        }
+        for p, m in rows
+    ]
+
+
+@router.get("/teams/{team_id}/squad")
+def get_team_squad(team_id: str, db: Session = Depends(get_db)):
+    team = db.get(Team, team_id)
+    if not team:
+        raise HTTPException(status_code=404, detail="Team not found")
+    return {"team_id": team_id, "team_name": team.name, "players": _get_team_squad(db, team_id)}
+
+
+@router.post("/teams/{team_id}/squad")
+def add_player_to_squad(team_id: str, payload: SquadAddPlayer, db: Session = Depends(get_db)):
+    team = db.get(Team, team_id)
+    player = db.get(Player, payload.player_id)
+    if not team or not player:
+        raise HTTPException(status_code=404, detail="Team or Player not found")
+    existing = (
+        db.query(TeamMembership)
+        .filter(TeamMembership.team_id == team_id, TeamMembership.player_id == payload.player_id)
+        .first()
+    )
+    if existing:
+        existing.is_active = True
+        existing.left_at = None
+        existing.season = payload.season
+    else:
+        db.add(TeamMembership(team_id=team_id, player_id=payload.player_id, season=payload.season, is_active=True))
+    db.commit()
+    return {"team_id": team_id, "players": _get_team_squad(db, team_id)}
+
+
+@router.delete("/teams/{team_id}/squad/{player_id}")
+def remove_player_from_squad(team_id: str, player_id: str, db: Session = Depends(get_db)):
+    existing = (
+        db.query(TeamMembership)
+        .filter(TeamMembership.team_id == team_id, TeamMembership.player_id == player_id)
+        .first()
+    )
+    if existing:
+        existing.is_active = False
+        db.commit()
+    return {"team_id": team_id, "players": _get_team_squad(db, team_id)}
+
+
 # ---------- Tournaments ----------
 @router.get("/tournaments")
 def list_tournaments(db: Session = Depends(get_db)):
     rows = db.query(Tournament).order_by(Tournament.created_at.desc()).all()
-    return [
-        {
+    out = []
+    for t in rows:
+        team_count = db.query(TournamentTeam).filter(TournamentTeam.tournament_id == t.id).count()
+        out.append({
             "id": t.id,
             "name": t.name,
             "format": t.format,
             "overs_per_innings": t.overs_per_innings,
             "season": t.season,
             "status": t.status,
-        }
-        for t in rows
-    ]
+            "team_count": team_count,
+        })
+    return out
+
+
+@router.get("/tournaments/{tournament_id}")
+def get_tournament_detail(tournament_id: str, db: Session = Depends(get_db)):
+    t = db.get(Tournament, tournament_id)
+    if not t:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+    links = db.query(TournamentTeam).filter(TournamentTeam.tournament_id == tournament_id).all()
+    teams_out = []
+    for lk in links:
+        team = db.get(Team, lk.team_id)
+        if not team:
+            continue
+        teams_out.append({
+            "id": team.id,
+            "name": team.name,
+            "short_name": team.short_name,
+            "home_venue": team.home_venue,
+            "group_name": lk.group_name,
+            "squad": _get_team_squad(db, team.id),
+        })
+    return {
+        "tournament": {
+            "id": t.id,
+            "name": t.name,
+            "format": t.format,
+            "overs_per_innings": t.overs_per_innings,
+            "season": t.season,
+            "status": t.status,
+        },
+        "teams": teams_out,
+    }
+
+
+@router.post("/tournaments/{tournament_id}/teams")
+def add_team_to_tournament(tournament_id: str, payload: TournamentAddTeam, db: Session = Depends(get_db)):
+    t = db.get(Tournament, tournament_id)
+    if not t:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+
+    if payload.team_id:
+        team = db.get(Team, payload.team_id)
+        if not team:
+            raise HTTPException(status_code=404, detail="Team not found")
+    elif payload.name and payload.short_name:
+        team = db.query(Team).filter(Team.name == payload.name.strip()).first()
+        if not team:
+            team = Team(
+                name=payload.name.strip(),
+                short_name=payload.short_name.strip().upper(),
+                home_venue=payload.home_venue.strip(),
+            )
+            db.add(team)
+            db.flush()
+    else:
+        raise HTTPException(status_code=400, detail="Provide either team_id or name + short_name.")
+
+    existing = (
+        db.query(TournamentTeam)
+        .filter(TournamentTeam.tournament_id == tournament_id, TournamentTeam.team_id == team.id)
+        .first()
+    )
+    if not existing:
+        db.add(TournamentTeam(tournament_id=tournament_id, team_id=team.id, group_name=payload.group_name))
+    db.commit()
+    return get_tournament_detail(tournament_id, db)
+
+
+@router.delete("/tournaments/{tournament_id}/teams/{team_id}")
+def remove_team_from_tournament(tournament_id: str, team_id: str, db: Session = Depends(get_db)):
+    lk = (
+        db.query(TournamentTeam)
+        .filter(TournamentTeam.tournament_id == tournament_id, TournamentTeam.team_id == team_id)
+        .first()
+    )
+    if lk:
+        db.delete(lk)
+        db.commit()
+    return get_tournament_detail(tournament_id, db)
 
 
 @router.post("/tournaments")

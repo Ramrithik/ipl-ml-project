@@ -66,6 +66,19 @@ export const api = {
   createTeam: (body: any) => req('/api/teams', { method: 'POST', body: JSON.stringify(body) }),
   tournaments: () => req('/api/tournaments'),
   createTournament: (body: any) => req('/api/tournaments', { method: 'POST', body: JSON.stringify(body) }),
+  tournamentDetail: (id: string) => req(`/api/tournaments/${encodeURIComponent(id)}`),
+  addTeamToTournament: (id: string, body: any) =>
+    req(`/api/tournaments/${encodeURIComponent(id)}/teams`, { method: 'POST', body: JSON.stringify(body) }),
+  removeTeamFromTournament: (id: string, teamId: string) =>
+    req(`/api/tournaments/${encodeURIComponent(id)}/teams/${encodeURIComponent(teamId)}`, { method: 'DELETE' }),
+  teamSquad: (teamId: string) => req(`/api/teams/${encodeURIComponent(teamId)}/squad`),
+  addPlayerToSquad: (teamId: string, playerId: string, season = '2026') =>
+    req(`/api/teams/${encodeURIComponent(teamId)}/squad`, {
+      method: 'POST',
+      body: JSON.stringify({ player_id: playerId, season }),
+    }),
+  removePlayerFromSquad: (teamId: string, playerId: string) =>
+    req(`/api/teams/${encodeURIComponent(teamId)}/squad/${encodeURIComponent(playerId)}`, { method: 'DELETE' }),
   matches: () => req('/api/matches'),
   createMatch: (body: any) => req('/api/matches', { method: 'POST', body: JSON.stringify(body) }),
   matchState: (matchId: string) => req(`/api/matches/${encodeURIComponent(matchId)}`),

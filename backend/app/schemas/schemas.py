@@ -29,6 +29,19 @@ class TournamentCreate(BaseModel):
     season: str = "2025"
 
 
+class TournamentAddTeam(BaseModel):
+    team_id: Optional[str] = None
+    name: Optional[str] = None
+    short_name: Optional[str] = None
+    home_venue: str = ""
+    group_name: str = "Group A"
+
+
+class SquadAddPlayer(BaseModel):
+    player_id: str
+    season: str = "2026"
+
+
 class OfficialInput(BaseModel):
     name: str
     role: str = "main_umpire"
