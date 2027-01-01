@@ -4,7 +4,7 @@ import {
   BarChart, Bar, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts';
 import { api } from '../services/api';
-import { PitchMapSVG, StatCard, WagonWheelSVG } from '../components/cricket/CricketVisuals';
+import { StatCard } from '../components/cricket/CricketVisuals';
 
 export default function PlayerStudios({
   mode,
@@ -106,17 +106,32 @@ export default function PlayerStudios({
             </div>
           )}
 
-          {/* Visual + Phase Chart */}
+          {/* Real Data Phase Table + Charts */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
-              <h3 className="mb-3 text-sm font-semibold text-white">
-                {mode === 'batsman' ? 'Wagon Wheel Profile' : 'Pitch Map Profile'}
-              </h3>
-              {mode === 'batsman' ? (
-                <WagonWheelSVG runs={s.runs || 0} fours={s.fours || 0} sixes={s.sixes || 0} seedName={selected} />
-              ) : (
-                <PitchMapSVG economy={s.economy || 7.5} wickets={s.wickets || 0} seedName={selected} />
-              )}
+              <h3 className="mb-3 text-sm font-semibold text-white">Phase Breakdown (Real Data)</h3>
+              <table className="w-full text-left text-xs tabular-nums">
+                <thead className="border-b border-slate-800 text-slate-400">
+                  <tr>
+                    <th className="py-2">Phase</th>
+                    <th className="py-2 text-right">Runs</th>
+                    <th className="py-2 text-right">Balls</th>
+                    {mode === 'bowler' && <th className="py-2 text-right">Wkts</th>}
+                    <th className="py-2 text-right">{mode === 'batsman' ? 'SR' : 'Econ'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {(data.phases || []).map((p: any) => (
+                    <tr key={p.phase}>
+                      <td className="py-3 font-medium text-white">{p.phase}</td>
+                      <td className="py-3 text-right text-slate-200">{p.runs?.toLocaleString()}</td>
+                      <td className="py-3 text-right text-slate-400">{p.balls?.toLocaleString()}</td>
+                      {mode === 'bowler' && <td className="py-3 text-right font-semibold text-blue-400">{p.wickets}</td>}
+                      <td className="py-3 text-right font-semibold text-emerald-400">{p.strike_rate ?? p.economy}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
