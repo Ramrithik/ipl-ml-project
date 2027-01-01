@@ -173,6 +173,11 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
             </div>
             <div className="mt-1 text-lg font-bold text-white">{activeInn?.batting_team} vs {activeInn?.bowling_team}</div>
             <div className="text-xs text-slate-400">{state.match.venue}</div>
+            {activeInn?.target_runs && (
+              <div className="mt-1.5 inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300 tabular-nums">
+                Target: {activeInn.target_runs} · Need {activeInn.runs_required} off {activeInn.balls_remaining} balls
+              </div>
+            )}
           </div>
           <div className="flex items-baseline gap-3 tabular-nums">
             <span className="text-5xl font-extrabold text-white">
@@ -230,14 +235,27 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
             <div className="flex gap-2">
               {state.innings?.length === 1 && (
                 <button
+                  disabled={busy}
                   onClick={async () => {
-                    const s = await api.startSecondInnings(selectedId);
-                    setState(s);
-                    setMsg('Second innings started!');
+                    setBusy(true);
+                    try {
+                      const s = await api.startSecondInnings(selectedId);
+                      setState(s);
+                      setBatter('');
+                      setNonStriker('');
+                      setBowler('');
+                      setExtrasType('');
+                      setWicketType('');
+                      setFielder('');
+                      const inn2 = s.innings?.[1];
+                      setMsg(`First Innings Done! Target: ${inn2?.target_runs ?? '—'}. Enter 2nd innings openers & bowler.`);
+                    } finally {
+                      setBusy(false);
+                    }
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/20"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/50 bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                 >
-                  <PlayCircle className="h-3.5 w-3.5" /> Start 2nd Innings
+                  <PlayCircle className="h-3.5 w-3.5" /> First Innings Done
                 </button>
               )}
               <button
