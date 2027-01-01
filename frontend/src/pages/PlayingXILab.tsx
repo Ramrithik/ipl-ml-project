@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Search, X } from 'lucide-react';
 import { api } from '../services/api';
 import { StatCard } from '../components/cricket/CricketVisuals';
 
@@ -12,6 +13,8 @@ export default function PlayingXILab() {
   const [s2, setS2] = useState<string[]>([]);
   const [xi1, setXi1] = useState<string[]>([]);
   const [xi2, setXi2] = useState<string[]>([]);
+  const [q1, setQ1] = useState('');
+  const [q2, setQ2] = useState('');
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
 
@@ -100,34 +103,70 @@ export default function PlayingXILab() {
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {[[t1, s1, xi1, setXi1, 'emerald'], [t2, s2, xi2, setXi2, 'blue']].map(([team, squad, xi, setXi, col]: any) => (
-          <div key={team} className="rounded-xl border border-slate-800 bg-[#111827] p-5">
-            <div className="mb-3 flex justify-between text-sm font-semibold text-white">
-              <span>{team} Squad</span>
-              <span className="text-xs text-slate-400">Selected: {xi.length}/11</span>
-            </div>
-            <div className="flex max-h-64 flex-wrap gap-1.5 overflow-y-auto">
-              {squad.map((p: string) => {
-                const active = xi.includes(p);
-                return (
+        {[[t1, s1, xi1, setXi1, q1, setQ1, 'emerald'], [t2, s2, xi2, setXi2, q2, setQ2, 'blue']].map(([team, squad, xi, setXi, q, setQ, col]: any) => {
+          const filtered = (squad || []).filter((p: string) =>
+            p.toLowerCase().includes((q || '').trim().toLowerCase())
+          );
+          return (
+            <div key={team} className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+              <div className="mb-2 flex items-center justify-between text-sm font-semibold text-white">
+                <span>{team} Squad</span>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-slate-400">Selected: {xi.length}/11</span>
+                  {xi.length > 0 && (
+                    <button
+                      onClick={() => setXi([])}
+                      className="text-[11px] font-medium text-rose-400 hover:underline"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="relative mb-3">
+                <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-slate-500" />
+                <input
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder={`Search ${team} players…`}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 py-1.5 pl-8 pr-8 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                />
+                {q && (
                   <button
-                    key={p}
-                    onClick={() => toggle(xi, setXi, p)}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] transition ${
-                      active
-                        ? col === 'emerald'
-                          ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
-                          : 'border-blue-500 bg-blue-500/20 text-blue-300'
-                        : 'border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800'
-                    }`}
+                    onClick={() => setQ('')}
+                    className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
                   >
-                    {p}
+                    <X className="h-3.5 w-3.5" />
                   </button>
-                );
-              })}
+                )}
+              </div>
+              <div className="flex max-h-64 flex-wrap gap-1.5 overflow-y-auto">
+                {filtered.length === 0 ? (
+                  <span className="text-xs text-slate-500">No players match "{q}".</span>
+                ) : (
+                  filtered.map((p: string) => {
+                    const active = xi.includes(p);
+                    return (
+                      <button
+                        key={p}
+                        onClick={() => toggle(xi, setXi, p)}
+                        className={`rounded-full border px-2.5 py-1 text-[11px] transition ${
+                          active
+                            ? col === 'emerald'
+                              ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                              : 'border-blue-500 bg-blue-500/20 text-blue-300'
+                            : 'border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800'
+                        }`}
+                      >
+                        {p}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
