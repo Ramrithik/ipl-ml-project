@@ -592,6 +592,19 @@ async def record_delivery(match_id: str, payload: DeliveryCreate, db: Session = 
         .count()
     )
 
+    if legal_before > 0 and legal_before % 6 == 0:
+        last_delivery = (
+            db.query(Delivery)
+            .filter(Delivery.innings_id == inn.id, Delivery.is_deleted == False, Delivery.is_legal_delivery == True)  # noqa: E712
+            .order_by(Delivery.sequence_number.desc())
+            .first()
+        )
+        if last_delivery and last_delivery.bowler == ev.bowler:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{ev.bowler} just bowled the previous over and cannot bowl successive overs. Please select a different bowler.",
+            )
+
     delivery = Delivery(
         match_id=match_id,
         innings_id=inn.id,

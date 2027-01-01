@@ -63,7 +63,8 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
         setBatter('');
         setNonStriker('');
       }
-      if (activeInn.last_bowler) setBowler(activeInn.last_bowler);
+      const justFinishedOver = (activeInn.legal_balls || 0) > 0 && (activeInn.legal_balls || 0) % 6 === 0;
+      setBowler(justFinishedOver ? '' : (activeInn.last_bowler || ''));
 
       // Live ML win probability
       api.predictWin({
@@ -114,6 +115,11 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
   );
   const availableBatters = battingPlayers.filter((p) => !dismissedBatters.has(p));
 
+  // Enforce no successive overs: drop previous over's bowler when a new over begins
+  const isNewOverStart = (activeInn?.legal_balls || 0) > 0 && (activeInn?.legal_balls || 0) % 6 === 0;
+  const previousOverBowler = isNewOverStart ? (activeInn?.last_bowler || '') : '';
+  const availableBowlers = bowlingPlayers.filter((p) => p !== previousOverBowler);
+
   const handleRecord = async (batterRuns: number) => {
     if (!selectedId || !batter || !nonStriker || !bowler) {
       setMsg('Please set striker, non-striker, and bowler names.');
@@ -138,12 +144,18 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
       const inn = updated.innings?.[updated.innings.length - 1];
       setBatter(inn?.next_striker ?? '');
       setNonStriker(inn?.next_non_striker ?? '');
+      const overJustEnded = (inn?.legal_balls || 0) > 0 && (inn?.legal_balls || 0) % 6 === 0;
+      if (overJustEnded) {
+        setBowler('');
+      }
       setExtrasType('');
       setWicketType('');
       setFielder('');
       setMsg(
         payload.wicket_type
           ? `WICKET! ${payload.dismissed_player || batter} is out — select next batter.`
+          : overJustEnded
+          ? `Over complete! Select a new bowler (${bowler} cannot bowl successive overs).`
           : `Recorded ${batterRuns}${payload.extras_type ? ` + ${payload.extras_type}` : ''}`
       );
     } catch (e: any) {
@@ -166,6 +178,8 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
         setBatter(inn?.next_striker ?? '');
         setNonStriker(inn?.next_non_striker ?? '');
       }
+      const undoOverStart = (inn?.legal_balls || 0) > 0 && (inn?.legal_balls || 0) % 6 === 0;
+      setBowler(undoOverStart ? '' : (inn?.last_bowler || ''));
       setMsg('Last delivery undone & logged in audit trail.');
     } finally {
       setBusy(false);
@@ -341,12 +355,14 @@ export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring'
               )}
             </div>
             <div>
-              <label className="text-[11px] uppercase text-slate-400">Bowler ({activeInn?.bowling_team || 'BOWL'})</label>
+              <label className="text-[11px] uppercase text-slate-400">
+                Bowler ({activeInn?.bowling_team || 'BOWL'}){isNewOverStart ? ' — New Over' : ''}
+              </label>
               {bowlingPlayers.length > 0 ? (
                 <select value={bowler} onChange={(e) => setBowler(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">
-                  <option value="">Select bowler…</option>
-                  {bowler && !bowlingPlayers.includes(bowler) && <option value={bowler}>{bowler}</option>}
-                  {bowlingPlayers.map((p) => <option key={p} value={p}>{p}</option>)}
+                  <option value="">{isNewOverStart ? 'Select new bowler…' : 'Select bowler…'}</option>
+                  {bowler && bowler !== previousOverBowler && !availableBowlers.includes(bowler) && <option value={bowler}>{bowler}</option>}
+                  {availableBowlers.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               ) : (
                 <input value={bowler} onChange={(e) => setBowler(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Add squad in Match Mgmt or type…" />
