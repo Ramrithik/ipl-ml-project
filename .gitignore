@@ -1,6 +1,21 @@
 venv/
+.venv/
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
+.pytest_cache/
 data/
 .DS_Store
+.env
+
+# Raw Cricsheet datasets (too large for Git; keep datasets/processed/ DB instead)
+ipl_matches/
+international_matches/
+
+# SQLite WAL/SHM temp files
+*.db-wal
+*.db-shm
+
+# Frontend dependencies & build output (built in Docker)
+frontend/node_modules/
+frontend/dist/

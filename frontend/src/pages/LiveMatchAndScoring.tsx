@@ -1,0 +1,435 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { Undo2, Award, ShieldAlert, PlayCircle, RefreshCw } from 'lucide-react';
+import { api } from '../services/api';
+import { BallBadge, StatCard } from '../components/cricket/CricketVisuals';
+
+const WICKET_TYPES = [
+  'bowled', 'caught', 'caught and bowled', 'lbw', 'run out', 'stumped', 'hit wicket', 'retired hurt', 'retired out',
+];
+
+export default function LiveMatchAndScoring({ mode }: { mode: 'live' | 'scoring' }) {
+  const [matches, setMatches] = useState<any[]>([]);
+  const [selectedId, setSelectedId] = useState<string>('');
+  const [state, setState] = useState<any>(null);
+  const [winProb, setWinProb] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  // Scorer form inputs
+  const [batter, setBatter] = useState('');
+  const [nonStriker, setNonStriker] = useState('');
+  const [bowler, setBowler] = useState('');
+  const [extrasType, setExtrasType] = useState<string>('');
+  const [extraRuns, setExtraRuns] = useState<number>(1);
+  const [wicketType, setWicketType] = useState<string>('');
+  const [fielder, setFielder] = useState('');
+  const [msg, setMsg] = useState('');
+
+  const loadState = useCallback(async (id: string) => {
+    if (!id) return;
+    const s = await api.matchState(id);
+    setState(s);
+    const activeInn = s.innings?.[s.innings.length - 1];
+    if (activeInn) {
+      if (activeInn.next_striker) setBatter(activeInn.next_striker);
+      else if (activeInn.last_striker) setBatter(activeInn.last_striker);
+      if (activeInn.next_non_striker) setNonStriker(activeInn.next_non_striker);
+      else if (activeInn.last_non_striker) setNonStriker(activeInn.last_non_striker);
+      if (activeInn.last_bowler) setBowler(activeInn.last_bowler);
+
+      // Live ML win probability
+      api.predictWin({
+        team1: s.match.team1.name,
+        team2: s.match.team2.name,
+        venue: s.match.venue,
+        toss_decision: s.match.toss_decision || 'bat',
+        target_score: activeInn.target_runs || undefined,
+        current_score: activeInn.total_runs,
+        current_wickets: activeInn.total_wickets,
+        overs_completed: activeInn.legal_balls / 6,
+        overs_limit: s.match.overs_limit,
+      }).then(setWinProb).catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    api.matches().then((list) => {
+      setMatches(list || []);
+      if (list && list.length > 0) {
+        setSelectedId(list[0].id);
+        loadState(list[0].id);
+      }
+    }).finally(() => setLoading(false));
+  }, [loadState]);
+
+  // WebSocket live updates
+  useEffect(() => {
+    if (!selectedId) return;
+    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${window.location.host}/ws/matches/${selectedId}`);
+    ws.onmessage = (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (data.state) setState(data.state);
+      } catch {
+        // ignore
+      }
+    };
+    return () => ws.close();
+  }, [selectedId]);
+
+  const activeInn = state?.innings?.[state.innings.length - 1];
+
+  const handleRecord = async (batterRuns: number) => {
+    if (!selectedId || !batter || !nonStriker || !bowler) {
+      setMsg('Please set striker, non-striker, and bowler names.');
+      return;
+    }
+    setBusy(true);
+    setMsg('');
+    try {
+      const payload: any = {
+        batter,
+        non_striker: nonStriker,
+        bowler,
+        batter_runs: extrasType === 'wide' ? 0 : batterRuns,
+        extra_runs: extrasType ? Math.max(extraRuns, extrasType === 'wide' || extrasType === 'noball' ? 1 : batterRuns || 1) : 0,
+        extras_type: extrasType || null,
+        wicket_type: wicketType || null,
+        dismissed_player: wicketType ? batter : null,
+        fielder: fielder || null,
+      };
+      const updated = await api.recordDelivery(selectedId, payload);
+      setState(updated);
+      const inn = updated.innings?.[updated.innings.length - 1];
+      if (inn?.next_striker) setBatter(inn.next_striker);
+      if (inn?.next_non_striker) setNonStriker(inn.next_non_striker);
+      setExtrasType('');
+      setWicketType('');
+      setFielder('');
+      setMsg(`Recorded ${batterRuns}${payload.extras_type ? ` + ${payload.extras_type}` : ''}${payload.wicket_type ? ' WICKET' : ''}`);
+    } catch (e: any) {
+      setMsg(`Error: ${e.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUndo = async () => {
+    const timeline = activeInn?.timeline || [];
+    const last = timeline[timeline.length - 1];
+    if (!last?.delivery_id) return;
+    setBusy(true);
+    try {
+      const updated = await api.undoDelivery(selectedId, last.delivery_id);
+      setState(updated);
+      setMsg('Last delivery undone & logged in audit trail.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) return <div className="py-12 text-center text-slate-400">Loading live match engine…</div>;
+  if (!state) return <div className="py-12 text-center text-slate-400">No matches found. Create one in Match Management.</div>;
+
+  return (
+    <div className="space-y-6">
+      {/* Match Selector Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-white">
+            {mode === 'scoring' ? 'Live Ball-by-Ball Scoring Console' : 'Live Match Centre'}
+          </h1>
+          <p className="text-xs text-slate-400">Event-sourced cricket engine with automatic scorecards, audit trail & WebSocket sync.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <select
+            value={selectedId}
+            onChange={(e) => { setSelectedId(e.target.value); loadState(e.target.value); }}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+          >
+            {matches.map((m) => (
+              <option key={m.id} value={m.id}>{m.title}</option>
+            ))}
+          </select>
+          <button
+            onClick={() => loadState(selectedId)}
+            className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:bg-slate-800"
+            title="Refresh"
+          >
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Live Scoreboard Header */}
+      <div className="rounded-2xl border border-slate-800 bg-gradient-to-r from-[#0e1b2a] via-[#111827] to-[#0f2419] p-6">
+        <div className="flex flex-wrap items-center justify-between gap-6">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase text-emerald-400">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+              {state.match.status} · Innings {activeInn?.innings_number || 1}
+            </div>
+            <div className="mt-1 text-lg font-bold text-white">{activeInn?.batting_team} vs {activeInn?.bowling_team}</div>
+            <div className="text-xs text-slate-400">{state.match.venue}</div>
+          </div>
+          <div className="flex items-baseline gap-3 tabular-nums">
+            <span className="text-5xl font-extrabold text-white">
+              {activeInn?.total_runs ?? 0}/{activeInn?.total_wickets ?? 0}
+            </span>
+            <span className="text-xl text-slate-400">({activeInn?.overs ?? '0.0'} / {state.match.overs_limit})</span>
+          </div>
+          <div className="grid grid-cols-3 gap-4 text-center tabular-nums">
+            <div>
+              <div className="text-[10px] uppercase text-slate-400">CRR</div>
+              <div className="text-lg font-bold text-emerald-400">{activeInn?.current_run_rate ?? 0}</div>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase text-slate-400">{activeInn?.target_runs ? 'RRR' : 'Proj'}</div>
+              <div className="text-lg font-bold text-blue-400">
+                {activeInn?.target_runs ? activeInn.required_run_rate : activeInn?.projected_score ?? 0}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase text-slate-400">Extras</div>
+              <div className="text-lg font-bold text-amber-400">{activeInn?.extras_total ?? 0}</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Win Probability Strip */}
+        {winProb && (
+          <div className="mt-5">
+            <div className="mb-1 flex justify-between text-xs font-medium">
+              <span className="text-emerald-400">{winProb.team1}: {winProb.team1_win_prob}%</span>
+              <span className="text-[10px] text-slate-500">{winProb.model_used}</span>
+              <span className="text-blue-400">{winProb.team2}: {winProb.team2_win_prob}%</span>
+            </div>
+            <div className="flex h-2.5 overflow-hidden rounded-full bg-slate-800">
+              <div className="bg-emerald-500 transition-all" style={{ width: `${winProb.team1_win_prob}%` }} />
+              <div className="bg-blue-500 transition-all" style={{ width: `${winProb.team2_win_prob}%` }} />
+            </div>
+          </div>
+        )}
+
+        {/* Recent Balls Timeline */}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-xs font-medium text-slate-400">Recent:</span>
+          {(activeInn?.timeline || []).slice(-12).map((b: any, i: number) => (
+            <BallBadge key={i} symbol={b.symbol} />
+          ))}
+        </div>
+      </div>
+
+      {/* Tablet-Friendly Scoring Console */}
+      {mode === 'scoring' && (
+        <div className="rounded-xl border border-emerald-500/30 bg-[#111827] p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-white">Ball-by-Ball Scoring Controls</h2>
+            <div className="flex gap-2">
+              {state.innings?.length === 1 && (
+                <button
+                  onClick={async () => {
+                    const s = await api.startSecondInnings(selectedId);
+                    setState(s);
+                    setMsg('Second innings started!');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/20"
+                >
+                  <PlayCircle className="h-3.5 w-3.5" /> Start 2nd Innings
+                </button>
+              )}
+              <button
+                onClick={handleUndo}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+              >
+                <Undo2 className="h-3.5 w-3.5" /> Undo Last
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div>
+              <label className="text-[11px] uppercase text-slate-400">Striker</label>
+              <input value={batter} onChange={(e) => setBatter(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Batter name" />
+            </div>
+            <div>
+              <label className="text-[11px] uppercase text-slate-400">Non-Striker</label>
+              <input value={nonStriker} onChange={(e) => setNonStriker(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Non-striker name" />
+            </div>
+            <div>
+              <label className="text-[11px] uppercase text-slate-400">Bowler</label>
+              <input value={bowler} onChange={(e) => setBowler(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Bowler name" />
+            </div>
+          </div>
+
+          {/* Extras & Wicket modifiers */}
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
+            <div>
+              <label className="text-[11px] uppercase text-slate-400">Extras Type</label>
+              <select value={extrasType} onChange={(e) => setExtrasType(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">
+                <option value="">None (Legal)</option>
+                <option value="wide">Wide (WD)</option>
+                <option value="noball">No Ball (NB)</option>
+                <option value="bye">Bye (B)</option>
+                <option value="legbye">Leg Bye (LB)</option>
+                <option value="penalty">Penalty</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-[11px] uppercase text-slate-400">Extra Runs</label>
+              <input type="number" min={0} max={7} value={extraRuns} onChange={(e) => setExtraRuns(Number(e.target.value))} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" />
+            </div>
+            <div>
+              <label className="text-[11px] uppercase text-slate-400">Wicket / Dismissal</label>
+              <select value={wicketType} onChange={(e) => setWicketType(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">
+                <option value="">No Wicket</option>
+                {WICKET_TYPES.map((w) => <option key={w} value={w}>{w}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="text-[11px] uppercase text-slate-400">Fielder (optional)</label>
+              <input value={fielder} onChange={(e) => setFielder(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" placeholder="Fielder name" />
+            </div>
+          </div>
+
+          {/* Big Touch-Friendly Run Buttons */}
+          <div className="mt-5 grid grid-cols-4 gap-3 sm:grid-cols-7">
+            {[0, 1, 2, 3, 4, 5, 6].map((r) => (
+              <button
+                key={r}
+                disabled={busy}
+                onClick={() => handleRecord(r)}
+                className={`rounded-xl py-4 text-xl font-bold transition active:scale-95 ${
+                  r === 4
+                    ? 'bg-blue-600 text-white hover:bg-blue-500'
+                    : r === 6
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                    : 'bg-slate-800 text-white hover:bg-slate-700'
+                }`}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+
+          {msg && <div className="mt-3 text-xs font-medium text-emerald-400">{msg}</div>}
+        </div>
+      )}
+
+      {/* Auto-generated Scorecards */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+          <h3 className="mb-3 text-sm font-semibold text-white">Batting Scorecard</h3>
+          <table className="w-full text-left text-xs tabular-nums">
+            <thead className="border-b border-slate-800 text-slate-400">
+              <tr>
+                <th className="py-2">Batter</th>
+                <th className="py-2">Dismissal</th>
+                <th className="py-2 text-right">R</th>
+                <th className="py-2 text-right">B</th>
+                <th className="py-2 text-right">4s</th>
+                <th className="py-2 text-right">6s</th>
+                <th className="py-2 text-right">SR</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {(activeInn?.batting_card || []).map((b: any) => (
+                <tr key={b.player}>
+                  <td className="py-2 font-medium text-white">{b.player}</td>
+                  <td className="py-2 text-slate-400">{b.dismissal}</td>
+                  <td className="py-2 text-right font-bold text-emerald-400">{b.runs}</td>
+                  <td className="py-2 text-right text-slate-300">{b.balls}</td>
+                  <td className="py-2 text-right text-slate-300">{b.fours}</td>
+                  <td className="py-2 text-right text-slate-300">{b.sixes}</td>
+                  <td className="py-2 text-right text-slate-300">{b.strike_rate}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+          <h3 className="mb-3 text-sm font-semibold text-white">Bowling Scorecard</h3>
+          <table className="w-full text-left text-xs tabular-nums">
+            <thead className="border-b border-slate-800 text-slate-400">
+              <tr>
+                <th className="py-2">Bowler</th>
+                <th className="py-2 text-right">O</th>
+                <th className="py-2 text-right">M</th>
+                <th className="py-2 text-right">R</th>
+                <th className="py-2 text-right">W</th>
+                <th className="py-2 text-right">Econ</th>
+                <th className="py-2 text-right">WD/NB</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {(activeInn?.bowling_card || []).map((bw: any) => (
+                <tr key={bw.player}>
+                  <td className="py-2 font-medium text-white">{bw.player}</td>
+                  <td className="py-2 text-right text-slate-300">{bw.overs}</td>
+                  <td className="py-2 text-right text-slate-300">{bw.maidens}</td>
+                  <td className="py-2 text-right text-slate-300">{bw.runs_conceded}</td>
+                  <td className="py-2 text-right font-bold text-blue-400">{bw.wickets}</td>
+                  <td className="py-2 text-right text-slate-300">{bw.economy}</td>
+                  <td className="py-2 text-right text-slate-400">{bw.wides}/{bw.noballs}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Phase stats, Awards & Audit Log */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+          <h3 className="mb-3 text-sm font-semibold text-white">Phase Breakdown</h3>
+          <div className="space-y-2 text-xs">
+            {Object.entries(activeInn?.phases || {}).map(([phase, p]: any) => (
+              <div key={phase} className="flex items-center justify-between rounded-lg bg-slate-900/60 px-3 py-2">
+                <span className="capitalize text-slate-300">{phase}</span>
+                <span className="tabular-nums font-semibold text-white">
+                  {p.runs}/{p.wickets} <span className="font-normal text-slate-400">({p.balls}b · {p.fours}x4 · {p.sixes}x6)</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
+            <Award className="h-4 w-4 text-amber-400" /> AI Award Suggestions
+          </h3>
+          <div className="space-y-2 text-xs">
+            {(state.suggested_awards || []).map((a: any) => (
+              <div key={a.award_type} className="rounded-lg bg-slate-900/60 px-3 py-2">
+                <div className="flex justify-between">
+                  <span className="font-semibold text-amber-400">{a.award_type}</span>
+                  <span className="font-bold text-white">{a.player_name}</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-400">{a.reason}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
+            <ShieldAlert className="h-4 w-4 text-blue-400" /> Scoring Audit Trail
+          </h3>
+          <div className="max-h-48 space-y-1.5 overflow-y-auto text-[11px]">
+            {(state.audit_log || []).slice(0, 10).map((l: any) => (
+              <div key={l.id} className="rounded bg-slate-900/60 px-2.5 py-1.5 text-slate-300">
+                <span className={`mr-1.5 font-semibold uppercase ${l.action === 'delete' ? 'text-rose-400' : l.action === 'correct' ? 'text-amber-400' : 'text-emerald-400'}`}>
+                  {l.action}
+                </span>
+                <span>{l.reason}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
